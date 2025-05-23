@@ -25,6 +25,8 @@ import {
   type UserAchievement,
   type InsertUserAchievement,
 } from "@shared/schema";
+import { db } from "./db";
+import { eq } from "drizzle-orm";
 
 export interface IStorage {
   // User operations
@@ -69,6 +71,225 @@ export interface IStorage {
 
   // Leaderboard
   getLeaderboard(): Promise<User[]>;
+}
+
+export class DatabaseStorage implements IStorage {
+  async getUser(id: number): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user || undefined;
+  }
+
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user || undefined;
+  }
+
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.email, email));
+    return user || undefined;
+  }
+
+  async createUser(insertUser: InsertUser): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(insertUser)
+      .returning();
+    return user;
+  }
+
+  async updateUser(id: number, updates: Partial<User>): Promise<User | undefined> {
+    const [user] = await db
+      .update(users)
+      .set(updates)
+      .where(eq(users.id, id))
+      .returning();
+    return user || undefined;
+  }
+
+  async getAllLevels(): Promise<Level[]> {
+    return await db.select().from(levels).orderBy(levels.level);
+  }
+
+  async getLevel(id: number): Promise<Level | undefined> {
+    const [level] = await db.select().from(levels).where(eq(levels.id, id));
+    return level || undefined;
+  }
+
+  async createLevel(level: InsertLevel): Promise<Level> {
+    const [newLevel] = await db
+      .insert(levels)
+      .values(level)
+      .returning();
+    return newLevel;
+  }
+
+  async getAllChallenges(): Promise<Challenge[]> {
+    return await db.select().from(challenges);
+  }
+
+  async getChallengesByLevel(levelId: number): Promise<Challenge[]> {
+    return await db.select().from(challenges).where(eq(challenges.levelId, levelId));
+  }
+
+  async getChallenge(id: number): Promise<Challenge | undefined> {
+    const [challenge] = await db.select().from(challenges).where(eq(challenges.id, id));
+    return challenge || undefined;
+  }
+
+  async createChallenge(challenge: InsertChallenge): Promise<Challenge> {
+    const [newChallenge] = await db
+      .insert(challenges)
+      .values(challenge)
+      .returning();
+    return newChallenge;
+  }
+
+  async getUserChallenges(userId: number): Promise<(UserChallenge & { challenge: Challenge })[]> {
+    const result = await db
+      .select()
+      .from(userChallenges)
+      .innerJoin(challenges, eq(userChallenges.challengeId, challenges.id))
+      .where(eq(userChallenges.userId, userId));
+    
+    return result.map(row => ({
+      ...row.user_challenges,
+      challenge: row.challenges
+    }));
+  }
+
+  async getUserActiveChallenge(userId: number): Promise<(UserChallenge & { challenge: Challenge }) | undefined> {
+    const result = await db
+      .select()
+      .from(userChallenges)
+      .innerJoin(challenges, eq(userChallenges.challengeId, challenges.id))
+      .where(eq(userChallenges.userId, userId))
+      .where(eq(userChallenges.completed, false))
+      .limit(1);
+    
+    if (result.length === 0) return undefined;
+    
+    return {
+      ...result[0].user_challenges,
+      challenge: result[0].challenges
+    };
+  }
+
+  async createUserChallenge(userChallenge: InsertUserChallenge): Promise<UserChallenge> {
+    const [newUserChallenge] = await db
+      .insert(userChallenges)
+      .values(userChallenge)
+      .returning();
+    return newUserChallenge;
+  }
+
+  async updateUserChallenge(id: number, updates: Partial<UserChallenge>): Promise<UserChallenge | undefined> {
+    const [updated] = await db
+      .update(userChallenges)
+      .set(updates)
+      .where(eq(userChallenges.id, id))
+      .returning();
+    return updated || undefined;
+  }
+
+  async getFriends(userId: number): Promise<(Friendship & { friend: User })[]> {
+    const result = await db
+      .select()
+      .from(friendships)
+      .innerJoin(users, eq(friendships.addresseeId, users.id))
+      .where(eq(friendships.requesterId, userId))
+      .where(eq(friendships.status, "accepted"));
+    
+    return result.map(row => ({
+      ...row.friendships,
+      friend: row.users
+    }));
+  }
+
+  async getPendingFriendRequests(userId: number): Promise<(Friendship & { requester: User })[]> {
+    const result = await db
+      .select()
+      .from(friendships)
+      .innerJoin(users, eq(friendships.requesterId, users.id))
+      .where(eq(friendships.addresseeId, userId))
+      .where(eq(friendships.status, "pending"));
+    
+    return result.map(row => ({
+      ...row.friendships,
+      requester: row.users
+    }));
+  }
+
+  async createFriendship(friendship: InsertFriendship): Promise<Friendship> {
+    const [newFriendship] = await db
+      .insert(friendships)
+      .values(friendship)
+      .returning();
+    return newFriendship;
+  }
+
+  async updateFriendship(id: number, status: string): Promise<Friendship | undefined> {
+    const [updated] = await db
+      .update(friendships)
+      .set({ status })
+      .where(eq(friendships.id, id))
+      .returning();
+    return updated || undefined;
+  }
+
+  async getFriendChallenges(userId: number): Promise<(FriendChallenge & { challenger: User; challenged: User; challenge: Challenge })[]> {
+    // This is a complex query - for now return empty array
+    return [];
+  }
+
+  async createFriendChallenge(friendChallenge: InsertFriendChallenge): Promise<FriendChallenge> {
+    const [newFriendChallenge] = await db
+      .insert(friendChallenges)
+      .values(friendChallenge)
+      .returning();
+    return newFriendChallenge;
+  }
+
+  async updateFriendChallenge(id: number, updates: Partial<FriendChallenge>): Promise<FriendChallenge | undefined> {
+    const [updated] = await db
+      .update(friendChallenges)
+      .set(updates)
+      .where(eq(friendChallenges.id, id))
+      .returning();
+    return updated || undefined;
+  }
+
+  async getAllAchievements(): Promise<Achievement[]> {
+    return await db.select().from(achievements);
+  }
+
+  async getUserAchievements(userId: number): Promise<(UserAchievement & { achievement: Achievement })[]> {
+    const result = await db
+      .select()
+      .from(userAchievements)
+      .innerJoin(achievements, eq(userAchievements.achievementId, achievements.id))
+      .where(eq(userAchievements.userId, userId));
+    
+    return result.map(row => ({
+      ...row.user_achievements,
+      achievement: row.achievements
+    }));
+  }
+
+  async createUserAchievement(userAchievement: InsertUserAchievement): Promise<UserAchievement> {
+    const [newUserAchievement] = await db
+      .insert(userAchievements)
+      .values(userAchievement)
+      .returning();
+    return newUserAchievement;
+  }
+
+  async getLeaderboard(): Promise<User[]> {
+    return await db
+      .select()
+      .from(users)
+      .orderBy(users.totalXp)
+      .limit(10);
+  }
 }
 
 export class MemStorage implements IStorage {
@@ -361,4 +582,4 @@ export class MemStorage implements IStorage {
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
